@@ -27,6 +27,9 @@ x-api: &default-api
     - CSRF_TRUSTED_ORIGINS=${CSRF_TRUSTED_ORIGINS}
   volumes:
     - photos:/openimis-be/openIMIS/images/insurees
+    # Django's MEDIA_ROOT: uploaded documents (Kobo applicant documents, business plans).
+    # Shared by the backend, workers and scheduler, and kept when containers are recreated.
+    - file_storage:/openimis-be/openIMIS/file_storage
   depends_on:
     db:
       condition: service_healthy
@@ -123,3 +126,4 @@ networks:
 volumes:
   database:
   photos:
+  file_storage:
