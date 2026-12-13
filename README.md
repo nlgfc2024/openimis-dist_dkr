@@ -16,28 +16,43 @@ The backend, worker and scheduler containers share two named volumes, so files s
 - `photos`: insuree photos (`/openimis-be/openIMIS/images/insurees`);
 - `file_storage`: Django's `MEDIA_ROOT` (`/openimis-be/openIMIS/file_storage`), for uploaded documents such as Kobo applicant documents and business plans.
 
-Include both volumes in the server's backups, for example:
+Include both volumes in the server's backups. Reading them through the running backend container avoids guessing the volume names, which Compose derives from the compose project:
 
 ```bash
-docker run --rm -v ${PROJECT_NAME:-openimis}_file_storage:/data -v "$PWD":/backup alpine \
-  tar czf /backup/file_storage.tar.gz -C /data .
+docker run --rm --volumes-from "$(docker compose ps -q backend)" -v "$PWD":/backup alpine \
+  tar czf /backup/file_storage.tar.gz -C /openimis-be/openIMIS/file_storage .
+docker run --rm --volumes-from "$(docker compose ps -q backend)" -v "$PWD":/backup alpine \
+  tar czf /backup/photos.tar.gz -C /openimis-be/openIMIS/images/insurees .
 ```
-
-The volume name is `<compose project>_file_storage`; `docker volume ls` shows it.
 
 ### Moving existing files into the volume
 
-A server that ran without the `file_storage` volume kept these files inside each container. Copy them out before the containers are recreated, then into the volume:
+A server that ran without the `file_storage` volume kept these files inside each container. Before the upgrade, while the old containers are still running, copy each container's files into its own folder:
 
 ```bash
-# Before the upgrade, while the old containers are still running
-mkdir -p file_storage
-docker compose cp backend:/openimis-be/openIMIS/file_storage/. file_storage/
-docker compose cp scheduler:/openimis-be/openIMIS/file_storage/. file_storage/
+mkdir -p file_storage-copy/backend file_storage-copy/scheduler
+docker compose cp backend:/openimis-be/openIMIS/file_storage/. file_storage-copy/backend/
+docker compose cp scheduler:/openimis-be/openIMIS/file_storage/. file_storage-copy/scheduler/
 for i in $(seq 1 ${WORKER_REPLICAS:-3}); do
-  docker compose cp --index $i worker:/openimis-be/openIMIS/file_storage/. file_storage/
+  mkdir -p file_storage-copy/worker-$i
+  docker compose cp --index $i worker:/openimis-be/openIMIS/file_storage/. file_storage-copy/worker-$i/
 done
+```
 
-# After the upgrade
-docker compose cp file_storage/. backend:/openimis-be/openIMIS/file_storage/
+List the paths found in more than one container with different content, and decide which copy to keep before going on (remove the others from their folders):
+
+```bash
+cd file_storage-copy
+find . -mindepth 2 -type f -printf '%P\n' | cut -d/ -f2- | sort | uniq -d | while read -r f; do
+  [ "$(md5sum */"$f" 2>/dev/null | cut -d' ' -f1 | sort -u | wc -l)" -gt 1 ] && echo "differs: $f"
+done
+cd ..
+```
+
+After the upgrade, copy every folder into the volume:
+
+```bash
+for folder in file_storage-copy/*/; do
+  docker compose cp "$folder." backend:/openimis-be/openIMIS/file_storage/
+done
 ```
